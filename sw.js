@@ -1,0 +1,46 @@
+import {decrypt,unpack,decode,digest} from './crypto.mjs';
+import {session,readPrivate,deleteRecord} from './store.mjs';
+const root=new URL('./',self.location.href),base=root.pathname;
+let loaded;
+self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
+self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
+self.addEventListener('message',event=>{if(event.data?.type==='reload-vault')loaded=undefined;});
+async function manifest(key,keyId){
+  if(loaded?.keyId===keyId&&loaded.until>Date.now())return loaded.value;
+  const meta=await (await fetch(new URL('vault.json',root),{cache:'no-store'})).json();
+  if(meta.keyId!==keyId)throw new Error('Please unlock again');
+  const bytes=await (await fetch(new URL(meta.manifest,root))).arrayBuffer();
+  const value=JSON.parse(decode(await unpack(await decrypt(bytes,key,'manifest'),true)));
+  // Cache only resolved, authenticated data, not another request's fetch promise.
+  loaded={value,keyId,until:Date.now()+10000};return value;
+}
+const types={html:'text/html; charset=utf-8',js:'application/javascript; charset=utf-8',mjs:'application/javascript; charset=utf-8',css:'text/css; charset=utf-8',json:'application/json; charset=utf-8',txt:'text/plain; charset=utf-8',svg:'image/svg+xml',webp:'image/webp',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',avif:'image/avif',woff2:'font/woff2',woff:'font/woff',ttf:'font/ttf',mp3:'audio/mpeg',webm:'video/webm',ico:'image/x-icon'};
+export function selectPath(path,files){return [path,path+'/index.html',path+'.html'].find(p=>Object.hasOwn(files,p));}
+async function handle(request,path){
+  if(path==='auth/logout'){await deleteRecord('session');loaded=undefined;return new Response('{}',{headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});}
+  const auth=await session();
+  if(!auth){if(request.mode==='navigate')return fetch(new URL('unlock.html',root),{cache:'no-store'});return new Response('请先输入密码',{status:401,headers:{'Cache-Control':'no-store'}});}
+  if(!path||path==='index.html')return Response.redirect(new URL('blog/',root),302);
+  if(path.startsWith('blog/couple/')){
+    const local=await readPrivate('upload:'+decodeURIComponent(path.slice(12)),auth.key);
+    if(local)return new Response(local,{headers:{'Content-Type':types[path.split('.').pop()]||'application/octet-stream','Cache-Control':'private, no-store'}});
+  }
+  const vault=await manifest(auth.key,auth.keyId);
+  const logical=decodeURIComponent(path).replace(/\/$/,'');
+  const flight=request.headers.get('rsc')==='1'?[logical+'/index.txt',logical+'.txt'].find(p=>Object.hasOwn(vault.files,p)):undefined;
+  const selected=flight||selectPath(logical,vault.files)||(logical.startsWith('blog/couple/')?selectPath('editor-images/'+logical.slice(12),vault.files):undefined);
+  if(!selected)return new Response('Not found',{status:404});
+  const entry=vault.files[selected],response=await fetch(new URL(entry.object,root));
+  if(!response.ok)throw new Error('Encrypted file unavailable');
+  const bytes=await unpack(await decrypt(await response.arrayBuffer(),auth.key,selected),entry.gzip);
+  if(await digest(bytes)!==entry.sha256)throw new Error('File integrity check failed');
+  const headers={'Content-Type':types[selected.split('.').pop()]||'application/octet-stream','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex,nofollow'};
+  if(selected.endsWith('.svg'))headers['Content-Security-Policy']="default-src 'none'; style-src 'unsafe-inline'; sandbox";
+  return new Response(request.method==='HEAD'?null:bytes,{headers});
+}
+self.addEventListener('fetch',event=>{
+  const url=new URL(event.request.url);if(url.origin!==root.origin||!url.pathname.startsWith(base))return;
+  const path=url.pathname.slice(base.length);
+  if(/^(?:vault\/|vault\.json$|unlock\.html$|boot\.js$|sw\.js$|crypto\.mjs$|store\.mjs$|\.nojekyll$)/.test(path))return;
+  event.respondWith(handle(event.request,path).catch(()=>new Response('页面加载暂时失败，请刷新重试。',{status:503,headers:{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'}})));
+});
