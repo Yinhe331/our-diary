@@ -14,7 +14,7 @@ async function manifest(key,keyId){
   // Cache only resolved, authenticated data, not another request's fetch promise.
   loaded={value,keyId,until:Date.now()+10000};return value;
 }
-const types={html:'text/html; charset=utf-8',js:'application/javascript; charset=utf-8',mjs:'application/javascript; charset=utf-8',css:'text/css; charset=utf-8',json:'application/json; charset=utf-8',txt:'text/plain; charset=utf-8',svg:'image/svg+xml',webp:'image/webp',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',avif:'image/avif',woff2:'font/woff2',woff:'font/woff',ttf:'font/ttf',mp3:'audio/mpeg',webm:'video/webm',ico:'image/x-icon'};
+const types={html:'text/html; charset=utf-8',js:'application/javascript; charset=utf-8',mjs:'application/javascript; charset=utf-8',css:'text/css; charset=utf-8',json:'application/json; charset=utf-8',txt:'text/plain; charset=utf-8',svg:'image/svg+xml',webp:'image/webp',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',avif:'image/avif',woff2:'font/woff2',woff:'font/woff',ttf:'font/ttf',mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4',ogg:'audio/ogg',flac:'audio/flac',aac:'audio/aac',weba:'audio/webm',webm:'video/webm',ico:'image/x-icon'};
 export function selectPath(path,files){return [path,path+'/index.html',path+'.html'].find(p=>Object.hasOwn(files,p));}
 async function handle(request,path){
   if(path==='auth/logout'){await deleteRecord('session');loaded=undefined;return new Response('{}',{headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});}
