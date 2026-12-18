@@ -2,6 +2,14 @@ import {decrypt,unpack,decode,digest} from './crypto.mjs';
 import {session,readPrivate,deleteRecord} from './store.mjs';
 const root=new URL('./',self.location.href),base=root.pathname;
 let loaded;
+const fetching=new Map();
+async function encryptedObject(object){
+ if(fetching.has(object))return (await fetching.get(object)).clone();
+ const work=(async()=>{let cache;try{cache=await caches.open('diary-encrypted-objects-v1');}catch{}const url=new URL(object,root);let saved;try{saved=await cache?.match(url);}catch{}if(saved)return saved;
+  const response=await fetch(url);if(!response.ok)throw new Error('Encrypted file unavailable');
+  try{if(cache){await cache.put(url,response.clone());const keys=await cache.keys();if(keys.length>250)await Promise.all(keys.slice(0,keys.length-250).map(key=>cache.delete(key)));}}catch{}return response;
+ })();fetching.set(object,work);try{return (await work).clone();}finally{fetching.delete(object);}
+}
 self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 self.addEventListener('message',event=>{if(event.data?.type==='reload-vault')loaded=undefined;});
@@ -9,7 +17,7 @@ async function manifest(key,keyId){
   if(loaded?.keyId===keyId&&loaded.until>Date.now())return loaded.value;
   const meta=await (await fetch(new URL('vault.json',root),{cache:'no-store'})).json();
   if(meta.keyId!==keyId)throw new Error('Please unlock again');
-  const bytes=await (await fetch(new URL(meta.manifest,root))).arrayBuffer();
+  const bytes=await (await encryptedObject(meta.manifest)).arrayBuffer();
   const value=JSON.parse(decode(await unpack(await decrypt(bytes,key,'manifest'),true)));
   // Cache only resolved, authenticated data, not another request's fetch promise.
   loaded={value,keyId,until:Date.now()+10000};return value;
@@ -28,9 +36,10 @@ async function handle(request,path){
   const vault=await manifest(auth.key,auth.keyId);
   const logical=decodeURIComponent(path).replace(/\/$/,'');
   const flight=request.headers.get('rsc')==='1'?[logical+'/index.txt',logical+'.txt'].find(p=>Object.hasOwn(vault.files,p)):undefined;
-  const selected=flight||selectPath(logical,vault.files)||(logical.startsWith('blog/couple/')?selectPath('editor-images/'+logical.slice(12),vault.files):undefined);
+  const preview=new URL(request.url).searchParams.get('preview')==='1'&&logical.startsWith('blog/couple/')?'blog/couple/previews/'+logical.slice(12)+'.webp':undefined;
+  const selected=(preview&&Object.hasOwn(vault.files,preview)?preview:undefined)||flight||selectPath(logical,vault.files)||(logical.startsWith('blog/couple/')?selectPath('editor-images/'+logical.slice(12),vault.files):undefined);
   if(!selected)return new Response('Not found',{status:404});
-  const entry=vault.files[selected],response=await fetch(new URL(entry.object,root));
+  const entry=vault.files[selected],response=await encryptedObject(entry.object);
   if(!response.ok)throw new Error('Encrypted file unavailable');
   const bytes=await unpack(await decrypt(await response.arrayBuffer(),auth.key,selected),entry.gzip);
   if(await digest(bytes)!==entry.sha256)throw new Error('File integrity check failed');
