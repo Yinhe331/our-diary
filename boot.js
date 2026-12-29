@@ -10,7 +10,7 @@ try{
   const meta=await (await fetch(new URL('vault.json',root),{cache:'no-store'})).json();
   const saved=await session();
   if(saved?.keyId===meta.keyId){try{await verify(saved.key,meta);location.replace(destination());}catch{await deleteRecord('session');}}
-  button.disabled=false;button.textContent='进入小窝';
+  button.disabled=false;button.textContent='进入星球';
   form.addEventListener('submit',async event=>{
     event.preventDefault();button.disabled=true;status.textContent='正在解密…';
     try{
