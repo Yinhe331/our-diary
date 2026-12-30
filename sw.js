@@ -1,5 +1,5 @@
 import {decrypt,unpack,decode,digest} from './crypto.mjs';
-import {session,readPrivate,deleteRecord} from './store.mjs';
+import {session,readPrivate,deleteRecord,activityRequest} from './store.mjs';
 const root=new URL('./',self.location.href),base=root.pathname;
 let loaded;
 const fetching=new Map();
@@ -13,6 +13,15 @@ async function encryptedObject(object){
 self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 self.addEventListener('message',event=>{if(event.data?.type==='reload-vault')loaded=undefined;});
+self.addEventListener('message',event=>{
+  if(event.data?.type!=='local-activity'||!event.ports[0]||!event.source?.url)return;
+  const url=new URL(event.source.url);
+  if(url.origin!==root.origin||!url.pathname.startsWith(base))return;
+  const path=url.pathname.slice(base.length);
+  const editor=/^editor(?:\/|$)/.test(path);
+  if(!editor&&!/^(blog|memories)(?:\/|$)/.test(path))return;
+  event.waitUntil(activityRequest(event.data,editor).then(result=>event.ports[0].postMessage(result)));
+});
 async function manifest(key,keyId){
   if(loaded?.keyId===keyId&&loaded.until>Date.now())return loaded.value;
   const meta=await (await fetch(new URL('vault.json',root),{cache:'no-store'})).json();
@@ -22,8 +31,23 @@ async function manifest(key,keyId){
   // Cache only resolved, authenticated data, not another request's fetch promise.
   loaded={value,keyId,until:Date.now()+10000};return value;
 }
-const types={wasm:'application/wasm',task:'application/octet-stream',html:'text/html; charset=utf-8',js:'application/javascript; charset=utf-8',mjs:'application/javascript; charset=utf-8',css:'text/css; charset=utf-8',json:'application/json; charset=utf-8',txt:'text/plain; charset=utf-8',svg:'image/svg+xml',webp:'image/webp',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',avif:'image/avif',woff2:'font/woff2',woff:'font/woff',ttf:'font/ttf',mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4',ogg:'audio/ogg',flac:'audio/flac',aac:'audio/aac',weba:'audio/webm',webm:'video/webm',ico:'image/x-icon'};
+const types={lrc:'text/plain; charset=utf-8',zip:'application/zip',wasm:'application/wasm',task:'application/octet-stream',html:'text/html; charset=utf-8',js:'application/javascript; charset=utf-8',mjs:'application/javascript; charset=utf-8',css:'text/css; charset=utf-8',json:'application/json; charset=utf-8',txt:'text/plain; charset=utf-8',svg:'image/svg+xml',webp:'image/webp',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',avif:'image/avif',woff2:'font/woff2',woff:'font/woff',ttf:'font/ttf',mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4',ogg:'audio/ogg',flac:'audio/flac',aac:'audio/aac',weba:'audio/webm',webm:'video/webm',ico:'image/x-icon'};
 export function selectPath(path,files){return [path,path+'/index.html',path+'.html'].find(p=>Object.hasOwn(files,p));}
+// Browsers use a byte probe to determine duration before enabling seek.
+function mediaResponse(request,bytes,headers){
+  const size=bytes.byteLength;
+  headers['Accept-Ranges']='bytes';
+  headers['Content-Length']=String(size);
+  if(request.method==='HEAD')return new Response(null,{headers});
+  const range=/^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range')||'');
+  if(!range||!(range[1]||range[2]))return new Response(bytes,{headers});
+  const start=range[1]?Number(range[1]):Math.max(0,size-Number(range[2]));
+  const end=range[1]&&range[2]?Math.min(size-1,Number(range[2])):size-1;
+  if(start>end)return new Response(null,{status:416,headers:{...headers,'Content-Length':'0','Content-Range':'bytes */'+size}});
+  headers['Content-Range']='bytes '+start+'-'+end+'/'+size;
+  headers['Content-Length']=String(end-start+1);
+  return new Response(bytes.slice(start,end+1),{status:206,headers});
+}
 async function handle(request,path){
   if(path==='auth/logout'){await deleteRecord('session');loaded=undefined;return new Response('{}',{headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});}
   const auth=await session();
@@ -44,6 +68,7 @@ async function handle(request,path){
   const bytes=await unpack(await decrypt(await response.arrayBuffer(),auth.key,selected),entry.gzip);
   if(await digest(bytes)!==entry.sha256)throw new Error('File integrity check failed');
   const headers={'Content-Type':types[selected.split('.').pop()]||'application/octet-stream','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex,nofollow'};
+  if(/^(audio|video)\//.test(headers['Content-Type']))return mediaResponse(request,bytes,headers);
   if(selected.endsWith('.svg'))headers['Content-Security-Policy']="default-src 'none'; style-src 'unsafe-inline'; sandbox";
   return new Response(request.method==='HEAD'?null:bytes,{headers});
 }

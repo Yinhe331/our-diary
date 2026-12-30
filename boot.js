@@ -1,7 +1,7 @@
 import {deriveKey,decrypt,unpack,decode} from './crypto.mjs';
 import {session,writeRecord,deleteRecord} from './store.mjs';
 const root=new URL('./',import.meta.url),form=document.querySelector('form'),button=form.querySelector('button'),status=document.querySelector('#status');
-function destination(){const current=new URL(location.href);return current.pathname.startsWith(root.pathname)&&/\/(blog|editor|memories)(\/|$)/.test(current.pathname)?current.href:new URL('blog/',root).href;}
+function destination(){const current=new URL(location.href);return current.pathname.startsWith(root.pathname)&&/\/(blog|editor|memories|admin)(\/|$)/.test(current.pathname)?current.href:new URL('blog/',root).href;}
 async function verify(key,meta){const r=await fetch(new URL(meta.manifest,root));if(!r.ok)throw new Error('资源暂时不可用');JSON.parse(decode(await unpack(await decrypt(await r.arrayBuffer(),key,'manifest'),true)));}
 try{
   if(!('serviceWorker' in navigator)||!crypto.subtle)throw new Error('请使用新版 Safari、Chrome 或 Edge 浏览器打开');
