@@ -72,12 +72,20 @@ export function activityRequest(data,editor,config=null){
     if(!auth)return null;
     const modeId='turn-pref:'+auth.keyId;
     if(data.action==='turn-mode'||data.action==='turn-choose'||data.action==='turn'){
-      // A new destination always requires a fresh choice. Local history is never backfilled.
       const channel=await channelId(config);
-      const pref=await readJson(modeId,auth.key);
-      const allowed=pref?.mode==='sync'&&channel&&pref.channel===channel;
-      const mode=allowed?'sync':pref?.mode==='local'?'local':'off';
-      if(data.action==='turn-mode')return {mode,channel};
+      let pref=await readJson(modeId,auth.key);
+      // A saved choice is honoured even when it was made while no channel was configured.
+      if(pref&&pref.channel&&pref.channel!==channel)pref=null;
+      if(!pref&&channel){
+        // A device with no saved preference defaults to sharing new turns with the owner's editor.
+        pref={mode:'sync',channel};
+        await saveJson(modeId,pref,auth.key);
+      }
+      const allowed=channel&&pref?.mode==='sync'&&pref.channel===channel;
+      if(data.action==='turn-mode'){
+        if(!channel||!config)return {mode:'off',channel};
+        return {mode:allowed?'sync':pref?.mode==='local'?'local':'off',channel};
+      }
       if(data.action==='turn-choose'){
         if(!['off','local','sync'].includes(data.mode)||
           (data.mode==='sync'&&(!channel||channel!==data.channel||data.consent!==true)))return null;
@@ -89,7 +97,7 @@ export function activityRequest(data,editor,config=null){
         if(!allowed||data.channel!==channel||!entry)return null;
         return {send:entry,key:auth.key};
       }
-      if(mode!=='local'||data.mode!=='local')return null;
+      if(pref?.mode!=='local'||data.mode!=='local')return null;
     }
     if(data.action==='turn-manage'){
       if(!editor||!config||data.channel!==await channelId(config))return null;
