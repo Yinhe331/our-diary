@@ -1,5 +1,5 @@
 import {decrypt,unpack,decode,digest} from './crypto.mjs';
-import {session,readPrivate,deleteRecord,activityRequest} from './store.mjs';
+import {session,readPrivate,deleteRecord,activityRequest,syncConfig} from './store.mjs';
 const root=new URL('./',self.location.href),base=root.pathname;
 let loaded;
 const fetching=new Map();
@@ -20,7 +20,18 @@ self.addEventListener('message',event=>{
   const path=url.pathname.slice(base.length);
   const editor=/^editor(?:\/|$)/.test(path);
   if(!editor&&!/^(blog|memories)(?:\/|$)/.test(path))return;
-  event.waitUntil(activityRequest(event.data,editor).then(result=>event.ports[0].postMessage(result)));
+  event.waitUntil((async()=>{
+    const data=event.data;
+    let config=null;
+    if(data.action==='turn-mode'||data.action==='turn-manage'||data.mode==='sync'){
+      const name='blog/turn-sync.json';
+      const response=await handle(new Request(new URL(name,root)),name);
+      if(!response.ok&&response.status!==404)throw Error();
+      const settings=response.ok?await response.json():null;
+      if(settings)config=syncConfig(settings);
+    }
+    return activityRequest(data,editor,config);
+  })().catch(()=>null).then(result=>event.ports[0].postMessage(result)));
 });
 async function manifest(key,keyId){
   if(loaded?.keyId===keyId&&loaded.until>Date.now())return loaded.value;
